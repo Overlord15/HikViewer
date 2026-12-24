@@ -1,0 +1,22 @@
+@'
+/Include/
+/Lib/
+/Scripts/
+/share/
+/pyvenv.cfg
+__pycache__/
+/.qt/
+/.tools/
+*.log
+/build/
+/dist/
+/out/
+/msix_root/
+*.msix
+/.vs/
+*.user
+CMakeUserPresets.json
+CMakeSettings.json
+*.pfx
+*.p12
+'@ | Set-Content .gitignore

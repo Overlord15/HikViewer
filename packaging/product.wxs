@@ -1,0 +1,24 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
+  <Package Name="HikViewer" Manufacturer="AK Progressive" Version="$(var.Version)"
+           UpgradeCode="6f1c2a8e-4b7d-4e59-9a31-2d8c5b0f7e14">
+    <MajorUpgrade DowngradeErrorMessage="A newer version is already installed." />
+    <Icon Id="app.ico" SourceFile="$(sys.SOURCEFILEDIR)app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="app.ico" />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="HikViewer" />
+    </StandardDirectory>
+    <Feature Id="Main">
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(var.Dist)\HikViewer.exe">
+          <Shortcut Id="Start" Name="HikViewer" Directory="ProgramMenuFolder" Advertise="yes" />
+          <fw:FirewallException Id="VideoUdp" Name="HikViewer" Protocol="udp" Profile="private" Scope="any" />
+        </File>
+      </Component>
+      <Files Directory="INSTALLFOLDER" Include="$(var.Dist)\**">
+        <Exclude Files="$(var.Dist)\HikViewer.exe" />
+      </Files>
+    </Feature>
+  </Package>
+</Wix>

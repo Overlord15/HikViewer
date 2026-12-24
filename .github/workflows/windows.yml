@@ -1,0 +1,66 @@
+name: Windows release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [VERSION]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: jurplel/install-qt-action@v4
+        with: { version: 6.8.3, arch: win64_msvc2022_64, modules: qtmultimedia, cache: true }
+      - name: Check the version is new
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          gh release view "v$v" *> $null
+          if ($LASTEXITCODE -eq 0) { throw "v$v already exists. Raise the number in VERSION." }
+          "VERSION=$v" >> $env:GITHUB_ENV
+          exit 0
+      - name: Tools
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.Firewall.wixext/5.0.2
+          pip install pillow
+      - name: Build, sign, package
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.PFX_BASE64 }}
+          SIGN_PASSWORD: ${{ secrets.SIGN_PASSWORD }}
+          MSIX_NAME: ${{ vars.MSIX_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY: ${{ vars.MSIX_PUBLISHER_DISPLAY }}
+        run: |
+          if ($env:PFX_BASE64) {
+            $env:SIGN_PFX = "$env:RUNNER_TEMP\cert.pfx"
+            [IO.File]::WriteAllBytes($env:SIGN_PFX, [Convert]::FromBase64String($env:PFX_BASE64))
+          } else { Write-Host "::warning::No certificate: EXE and MSI are UNSIGNED" }
+          .\build.ps1
+      - name: Push files to the store branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          dir="$RUNNER_TEMP/store"
+          git clone --depth 1 -b store "$url" "$dir" || { git init -b store "$dir"; git -C "$dir" remote add origin "$url"; }
+          mkdir -p "$dir/$VERSION" && cp out/*.exe out/*.msi "$dir/$VERSION/"
+          cp out/*.msix "$dir/$VERSION/" 2>/dev/null || true
+          cd "$dir"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add . && git commit -m "HikViewer $VERSION" && git push origin store
+          echo "Raw link: https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/store/$VERSION/HikViewer-$VERSION-Setup.exe" >> "$GITHUB_STEP_SUMMARY"
+      - name: Create release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$VERSION" out/*.exe out/*.msi --target "$GITHUB_SHA" --title "HikViewer $VERSION" --generate-notes
