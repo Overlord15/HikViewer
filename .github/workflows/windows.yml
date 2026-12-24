@@ -43,6 +43,11 @@ jobs:
             $env:SIGN_PFX = "$env:RUNNER_TEMP\cert.pfx"
             [IO.File]::WriteAllBytes($env:SIGN_PFX, [Convert]::FromBase64String($env:PFX_BASE64))
           } else { Write-Host "::warning::No certificate: EXE and MSI are UNSIGNED" }
+          if (-not $env:MSIX_NAME) {
+            Write-Host "::warning::MSIX_NAME is not set: no MSIX will be built"
+          } elseif ($env:MSIX_PUBLISHER -notlike 'CN=*') {
+            throw "MSIX_PUBLISHER must be the real value from Product identity, starting with CN="
+          }
           .\build.ps1
       - name: Push files to the store branch
         shell: bash
@@ -58,9 +63,16 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add . && git commit -m "HikViewer $VERSION" && git push origin store
-          echo "Raw link: https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/store/$VERSION/HikViewer-$VERSION-Setup.exe" >> "$GITHUB_STEP_SUMMARY"
+          base="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/store/$VERSION"
+          if [ -f "$VERSION/HikViewer-$VERSION.msix" ]; then
+            echo "MSIX: $base/HikViewer-$VERSION.msix" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No MSIX was built. Check the MSIX_ variables." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Create release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v$VERSION" out/*.exe out/*.msi --target "$GITHUB_SHA" --title "HikViewer $VERSION" --generate-notes
+        run: |
+          shopt -s nullglob
+          gh release create "v$VERSION" out/*.exe out/*.msi out/*.msix --target "$GITHUB_SHA" --title "HikViewer $VERSION" --generate-notes
