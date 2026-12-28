@@ -76,3 +76,83 @@ jobs:
         run: |
           shopt -s nullglob
           gh release create "v$VERSION" out/*.exe out/*.msi out/*.msix --target "$GITHUB_SHA" --title "HikViewer $VERSION" --generate-notes
+
+  linux:
+    # Runs after the Windows job has created the release, then adds the
+    # AppImage and its .zsync update file to that same release.
+    needs: build
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git github-cli sudo file wget patchelf zsync \
+            cmake gcc make python-pillow \
+            qt6-base qt6-multimedia qt6-multimedia-ffmpeg qt6-wayland
+
+      - uses: actions/checkout@v5
+
+      - name: Build AppImage
+        run: |
+          VERSION=$(tr -d '[:space:]' < VERSION)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+          # same settings as the local build script
+          export NO_STRIP=1
+          export PATCHELF=/usr/bin/patchelf
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          export QMAKE="$(command -v qmake6)"
+          export EXTRA_PLATFORM_PLUGINS="libqwayland.so"
+          export EXTRA_QT_MODULES="multimedia;waylandcompositor"
+          export LINUXDEPLOY_OUTPUT_VERSION="$VERSION"
+          # lets Gear Lever / AppImageUpdate find newer releases (zsync delta updates)
+          export LDAI_UPDATE_INFORMATION="gh-releases-zsync|${GITHUB_REPOSITORY%/*}|${GITHUB_REPOSITORY#*/}|latest|HikViewer-*x86_64.AppImage.zsync"
+
+          # launcher entry and icon are generated here, so no repo files are needed
+          cat > HikViewer.desktop <<'DESKTOP'
+          [Desktop Entry]
+          Type=Application
+          Name=HikViewer
+          Comment=Hikvision DVR live view
+          Exec=HikViewer
+          Icon=HikViewer
+          Categories=AudioVideo;Video;
+          Terminal=false
+          DESKTOP
+          sed -i 's/^ *//' HikViewer.desktop
+          python3 -c "from PIL import Image; Image.open('packaging/logo.png').convert('RGBA').resize((512, 512), Image.LANCZOS).save('HikViewer.png')"
+
+          # tools
+          for tool in linuxdeploy linuxdeploy-plugin-qt; do
+            wget -q -O "$tool-x86_64.AppImage" "https://github.com/linuxdeploy/$tool/releases/download/continuous/$tool-x86_64.AppImage"
+            chmod +x "$tool-x86_64.AppImage"
+          done
+
+          # build
+          cmake -S . -B build-appimage -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build-appimage -j"$(nproc)"
+          mkdir -p AppDir/usr/bin
+          cp build-appimage/HikViewer AppDir/usr/bin/
+
+          # deploy Qt, drop bundled xkbcommon (use the system one), then package
+          ./linuxdeploy-x86_64.AppImage --appdir AppDir \
+            --executable AppDir/usr/bin/HikViewer \
+            --desktop-file HikViewer.desktop --icon-file HikViewer.png \
+            --plugin qt
+          rm -f AppDir/usr/lib/libxkbcommon*
+          ./linuxdeploy-x86_64.AppImage --appdir AppDir --exclude-library "libxkbcommon*" --output appimage
+
+          ls -l HikViewer-*.AppImage*
+
+      - name: Add to release
+        run: |
+          shopt -s nullglob
+          files=(HikViewer-*.AppImage HikViewer-*.AppImage.zsync)
+          [ "${#files[@]}" -ge 2 ] || { echo "::error::AppImage or .zsync file is missing"; exit 1; }
+          gh release upload "v$VERSION" "${files[@]}" --clobber
